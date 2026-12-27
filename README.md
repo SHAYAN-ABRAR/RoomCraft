@@ -5,9 +5,15 @@ A 3D room planner that runs in the browser. Set a room's size, place furniture t
 Nothing is uploaded. Your design is stored in your browser, and a share link carries the whole design inside it.
 
 <p align="center">
-  <img src="docs/media/demo.webp" width="720" alt="RoomCraft walkthrough: set the room size, add furniture, apply a style and orbit the 3D room" />
+  <a href="https://room-craft-nu.vercel.app/">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-still.webp" />
+      <source type="image/avif" srcset="docs/media/demo.avif" />
+      <img src="docs/media/demo.webp" width="100%" alt="A sunlit bedroom with the name RoomCraft painted on the wall. The camera backs out to show it as a model. The room is stripped to lines, measured, lit through its window and furnished, tries on three styles, gets a desk from a typed request, and turns into a floor plan." />
+    </picture>
+  </a>
   <br/>
-  <sub>Recorded from the <a href="https://room-craft-nu.vercel.app/">live demo</a>: set the room size, add furniture, apply a style, orbit.</sub>
+  <sub>Rendered by the app itself. The camera moves, transitions, measuring tapes and lettering were added for the film. <a href="https://room-craft-nu.vercel.app/">Open the live demo</a>.</sub>
 </p>
 
 ## What it does
