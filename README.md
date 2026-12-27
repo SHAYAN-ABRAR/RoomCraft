@@ -13,7 +13,9 @@ Nothing is uploaded. Your design is stored in your browser, and a share link car
     </picture>
   </a>
   <br/>
-  <sub>Rendered by the app itself. The camera moves, transitions, measuring tapes and lettering were added for the film. <a href="https://room-craft-nu.vercel.app/">Open the live demo</a>.</sub>
+  <b><a href="https://room-craft-nu.vercel.app/film.mp4">Watch it with sound</a></b> or <b><a href="https://room-craft-nu.vercel.app/">open the live demo</a></b>
+  <br/>
+  <sub>Rendered by the app itself. The camera moves, transitions, measuring tapes, lettering and sound were added for the film.</sub>
 </p>
 
 ## What it does
