@@ -14,13 +14,11 @@ export function uid(prefix = 'id'): string {
 export const clamp = (v: number, min: number, max: number) =>
   Math.min(max, Math.max(min, v))
 
-export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+/** Is this key meant for a text field or a dialog? Sliders and radio buttons only need the arrow keys. */
+export const isTyping = (e: KeyboardEvent) => !!(e.target as HTMLElement).closest('input:not([type=radio], [type=checkbox], [type=range]), textarea, select, dialog')
 
 /** Round to n decimals without float noise. */
 export const round = (v: number, decimals = 2) => {
   const f = 10 ** decimals
   return Math.round(v * f) / f
 }
-
-export const titleCase = (s: string) =>
-  s.replace(/(^|\s|-)\w/g, (m) => m.toUpperCase()).replace(/-/g, ' ')

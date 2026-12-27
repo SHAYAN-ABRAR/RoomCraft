@@ -1,0 +1,199 @@
+@import 'tailwindcss';
+
+/* ----------------------------------------------------------------------------
+   Interface tokens. One neutral grey ramp and one accent: the yellow of a steel
+   tape, kept for whatever is selected or being measured.
+   Light, lens and grading tokens for the 3D scene live in theme.ts.
+---------------------------------------------------------------------------- */
+
+@theme static {
+  /* The stock palette is dropped, so nothing outside this list can creep in. */
+  --color-*: initial;
+  --color-frame: #161616;
+  --color-well: #1b1b1b;
+  --color-panel: #232323;
+  --color-raised: #2e2e2e;
+  --color-line: #3b3b3b;
+  --color-ink: #ececec;
+  --color-ink-2: #b4b4b4;
+  /* Dimmest text allowed: 4.8:1 on raised, 5.6:1 on panel. */
+  --color-ink-3: #9a9a9a;
+  --color-tape: #f3c12f;
+  --color-on-tape: #1a1606;
+  --color-ok: #7bbf6a;
+  --color-warn: #e59a3c;
+  --color-bad: #ee6352;
+  --color-x: #e0574f;
+  --color-y: #6fb95d;
+  --color-z: #4f8fe6;
+
+  --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+
+  --text-*: initial;
+  --text-xs: 11px;
+  --text-xs--line-height: 16px;
+  --text-sm: 12px;
+  --text-sm--line-height: 18px;
+  --text-base: 13px;
+  --text-base--line-height: 20px;
+  --text-lg: 15px;
+  --text-lg--line-height: 22px;
+  --text-xl: 28px;
+  --text-xl--line-height: 32px;
+  --text-xl--letter-spacing: -0.02em;
+
+  --radius-*: initial;
+  --radius-sm: 2px;
+  --shadow-*: initial;
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.55);
+
+  /** Height of one control. Fingers get more, see below. */
+  --spacing-row: 28px;
+  --spacing-bar: 44px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background: var(--color-frame);
+    color: var(--color-ink);
+    font: 400 13px/20px var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    overscroll-behavior: none;
+    scrollbar-color: #4c4c4c transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-tape);
+    outline-offset: 1px;
+  }
+
+  /* While something is dragged the whole page shows the same hand. */
+  body[style*='cursor'] * {
+    cursor: inherit !important;
+  }
+
+  /* Focused by the walkthrough, not by Tab: nothing to point out. */
+  canvas:focus-visible {
+    outline: none;
+  }
+
+  ::selection {
+    background: var(--color-tape);
+    color: var(--color-on-tape);
+  }
+
+  * {
+    scrollbar-width: thin;
+  }
+
+  button:not(:disabled),
+  label:has(input:not(:disabled)),
+  select {
+    cursor: pointer;
+  }
+
+  /* Every number lines up with the one above it. */
+  .font-mono {
+    font-variant-ligatures: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  dialog {
+    margin: auto;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.6);
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --spacing-row: 40px;
+  }
+  /* Phones zoom the page when a smaller field takes focus. */
+  input:not([type='range'], [type='radio'], [type='checkbox']),
+  select {
+    font-size: 16px;
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   The frame. Panels dock around the 3D view and never lie on top of it.
+---------------------------------------------------------------------------- */
+
+@layer components {
+  .shell {
+    display: grid;
+    height: 100dvh;
+    gap: 1px;
+    grid-template:
+      'top top top' var(--spacing-bar)
+      'left view right' minmax(0, 1fr)
+      'status status status' 24px / 264px minmax(0, 1fr) 296px;
+  }
+  .shell[data-mode='setup'] {
+    grid-template: 'top top' var(--spacing-bar) 'left view' minmax(0, 1fr) / 392px minmax(0, 1fr);
+  }
+  .shell[data-mode='viewer'] {
+    grid-template: 'top' var(--spacing-bar) 'view' minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  @media (max-width: 960px) {
+    .shell {
+      grid-template: 'top' var(--spacing-bar) 'view' minmax(0, 1fr) 'left' 42dvh / minmax(0, 1fr);
+    }
+    .shell[data-mode='setup'] {
+      grid-template: 'top' var(--spacing-bar) 'view' minmax(0, 34dvh) 'left' minmax(0, 1fr) / minmax(0, 1fr);
+    }
+  }
+  /* A phone on its side has width to spare and no height, so the panel goes back beside the view. */
+  @media (max-width: 960px) and (max-height: 500px) and (min-aspect-ratio: 4/3) {
+    .shell,
+    .shell[data-mode='setup'] {
+      grid-template: 'top top' var(--spacing-bar) 'left view' minmax(0, 1fr) / 296px minmax(0, 1fr);
+    }
+  }
+
+  /* A hairline inside the edge, so dark samples do not disappear into the panel. */
+  .swatch::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+    pointer-events: none;
+  }
+
+  /* A native range input with nothing drawn: the tape under it is the picture. The thumb is
+     one pixel wide, so the value under the pointer is exactly the value on the blade. */
+  .bare-range {
+    appearance: none;
+    background: none;
+    cursor: ew-resize;
+    touch-action: pan-y;
+  }
+  .bare-range:focus-visible {
+    outline: none;
+  }
+  .bare-range::-webkit-slider-runnable-track {
+    height: 100%;
+  }
+  .bare-range::-webkit-slider-thumb {
+    appearance: none;
+    width: 1px;
+    height: 100%;
+  }
+  .bare-range::-moz-range-thumb {
+    width: 1px;
+    height: 100%;
+    border: 0;
+    background: none;
+  }
+}

@@ -25,6 +25,8 @@ export interface Opening {
   height: number
   /** Height (m) of the sill above the floor (0 for doors). */
   sill: number
+  /** Windows only. Curtains hang unless this is false. */
+  curtains?: boolean
 }
 
 export type RoomShape = 'rectangle' | 'l-shape'
@@ -133,9 +135,4 @@ export interface SpaceAnalysis {
   itemCount: number
   storageVolume: number
   collisions: string[]
-  scores: {
-    comfort: number
-    storage: number
-    accessibility: number
-  }
 }

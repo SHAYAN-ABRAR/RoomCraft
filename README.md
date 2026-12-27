@@ -1,21 +1,8 @@
-<div align="center">
+# RoomCraft
 
-# 🛋️ RoomCraft
+A 3D room planner that runs in the browser. Set a room's size, place furniture to scale, see it in the light of its own window, and share the result as a link.
 
-### Design your dream room in 3D — powered by AI.
-
-RoomCraft is a browser-based interior design studio. Sketch a room, drop in furniture, and let an AI assistant restyle, resize, and arrange everything for you — in real-time 3D, down to the millimeter.
-
-
-
-<br/>
-
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](https://react.dev)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](https://vite.dev)
-[![Three.js](https://img.shields.io/badge/Three.js-r185-000000?logo=three.js&logoColor=white)](https://threejs.org)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-4-38BDF8?logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
-[![License](https://img.shields.io/badge/license-MIT-green)](#license)
+Nothing is uploaded. Your design is stored in your browser, and a share link carries the whole design inside it.
 
 <p align="center">
   <img src="docs/media/demo.webp" width="720" alt="RoomCraft walkthrough: set the room size, add furniture, apply a style and orbit the 3D room" />
@@ -23,102 +10,84 @@ RoomCraft is a browser-based interior design studio. Sketch a room, drop in furn
   <sub>Recorded from the <a href="https://room-craft-nu.vercel.app/">live demo</a>: set the room size, add furniture, apply a style, orbit.</sub>
 </p>
 
-</div>
+## What it does
 
----
+- **Rooms to scale.** Pull a tape or type a length the way you would say it: `2.4 m`, `240cm`, `7' 10"`. You can also trace a picture of a floor plan: draw a box over the room and give the real length of one side.
+- **17 kinds of furniture, any size, 11 materials.** Choose the number of doors, drawers, shelves or seats. Ten styles repaint the walls, floor and furniture in one click.
+- **Four views.** 3D, straight down, a floor plan drawing, and a walkthrough at eye height. The 3D views can also cut the walls away or show lines only.
+- **Checks while you plan.** Overlapping pieces, blocked doors and windows, and room to walk.
+- **Plain requests.** Type "Add a walnut desk 1.6 m wide" or "Change everything to oak". A language model answers if there is one. Without it, short requests still work.
+- **Files to keep.** The view as a PNG, a shopping list as CSV, and the design itself as a file you can open again.
 
-## ✨ Features
+## Getting started
 
-- 🎨 **Real-time 3D editor** — a live WebGL scene built on React Three Fiber, with PBR materials, soft shadows, and cinematic post-processing.
-- 🤖 **AI design assistant** — just type what you want: *"Generate a walnut wardrobe 2m wide"*, *"Make the room Scandinavian"*, *"Move the sofa to the left"*. Backed by a local Ollama LLM, with a **deterministic offline parser** so it still understands you with no model running.
-- 🪑 **19 furniture types, fully parametric** — set doors, drawers, shelves, and seats; resize by real-world dimensions; swap between **12 materials** (oak, walnut, marble, leather, glass…).
-- 🎭 **10 curated style presets** — Modern, Minimal, Luxury, Industrial, Japandi, Scandinavian, Bohemian, Classic, Dark, and Bright — each restyles the whole room in one click.
-- 🧠 **Smart space insights** — automatic collision detection, doorway & window clearance checks, walkway analysis, and crowding/coverage warnings.
-- 📐 **Millimeter-accurate & unit-aware** — work in metric or imperial (`m` / `cm` / `mm` / `ft` / `in`); every dimension is real.
-- 👁️ **Multiple views** — orbit, top-down, 2D floor plan, and a first-person walkthrough.
-- 🔗 **Share with a link** — the entire design is compressed into the URL (no backend), opening in a clean read-only viewer.
-- 📤 **Export anything** — PNG snapshot, portable JSON project, or a CSV **bill of materials** / shopping list.
-- ⌨️ **Keyboard shortcuts & autosave** — your work persists locally between sessions.
-
----
-
-## 🛠️ Tech Stack
-
-| Layer | Tools |
-| --- | --- |
-| **Framework** | React 19, TypeScript, Vite |
-| **3D / Rendering** | Three.js, @react-three/fiber, @react-three/drei, @react-three/postprocessing |
-| **Styling** | Tailwind CSS v4, Framer Motion, lucide-react |
-| **State** | Zustand (with local persistence) |
-| **AI** | Ollama (local LLM) + deterministic rule-based fallback |
-| **Sharing** | lz-string URL compression |
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-- **Node.js 18+** and npm
-
-### Installation
+You need Node.js 20.19 or later (or 22.12 or later) and npm.
 
 ```bash
-# clone
 git clone https://github.com/SHAYAN-ABRAR/RoomCraft.git
 cd RoomCraft
-
-# install dependencies
 npm install
-
-# start the dev server
 npm run dev
 ```
 
-Then open **http://localhost:5173** in your browser.
+Then open http://localhost:5173.
 
-### Scripts
-
-| Command | Description |
+| Command | What it does |
 | --- | --- |
-| `npm run dev` | Start the Vite dev server with HMR |
-| `npm run build` | Type-check and build for production |
-| `npm run preview` | Preview the production build locally |
-| `npm run lint` | Lint the codebase with Oxlint |
+| `npm run dev` | Starts the development server |
+| `npm run build` | Checks types and builds the site into `dist` |
+| `npm run preview` | Serves that build locally |
+| `npm run lint` | Lints with Oxlint |
+| `npm run check` | Tests the geometry, light, share links and the assistant's rules |
+| `npm run pictures` | Photographs the furniture and materials again for the library. Run it after changing a model, a material or the light. Needs Chrome |
 
----
+## Shortcuts
 
-## 🤖 AI Assistant (optional setup)
+| Key | Action |
+| --- | --- |
+| `1` `2` `3` `4` | 3D, top, plan, walk |
+| `F` | Fit the room in view |
+| `D` | Show or hide dimensions |
+| `G` | Move in 5 cm steps |
+| `W` | Pull pieces flush to nearby walls |
+| `R`, `Shift+R` | Turn 15° left or right |
+| Arrow keys | Nudge by 5 cm |
+| `L` | Lock in place |
+| `Ctrl+D`, `Delete` | Duplicate, remove |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
+| `/` | Go to the request line |
 
-RoomCraft works out of the box — the assistant falls back to a built-in natural-language parser when no model is available. For richer, more flexible understanding, run a local [Ollama](https://ollama.com) model:
+In the walkthrough, `W` `A` `S` `D` or the arrow keys walk, and a double-click on the floor takes you there.
 
-```bash
-# install Ollama, then pull a model
-ollama pull llama3
-```
+## The language model (optional)
 
-Point RoomCraft at your model by editing the endpoint and model name in
-[`src/ai/ollama.ts`](src/ai/ollama.ts):
+**On your computer**, the planner looks for [Ollama](https://ollama.com) at `http://localhost:11434`. Set the model at the top of [`src/ai/ollama.ts`](src/ai/ollama.ts):
 
 ```ts
 export const OLLAMA_URL = 'http://localhost:11434'
-export const OLLAMA_MODEL = 'llama3'
+export const OLLAMA_MODEL = 'gemma4:31b-cloud'
 ```
 
-**Try saying:**
-- `Generate a 4-door walnut wardrobe 64 inches wide`
-- `Furnish the room in a luxury style`
-- `Make everything white`
-- `Switch to top view`
-- `Remove the coffee table`
+**On Vercel**, the site asks [`api/chat.ts`](api/chat.ts), which calls Ollama Cloud. Add `OLLAMA_API_KEY` to the project's environment variables.
 
+## How the picture is made
 
----
+There are no model or texture files. Furniture is built from its measurements, and wood, cloth, leather, metal, stone and plaster are generated on the graphics card as colour, normal, roughness and occlusion maps.
 
+Sunlight comes through the room's own windows, and the light that bounces off its walls, floor and furniture is worked out from their colours. While you move something, the renderer lowers its resolution if the graphics chip cannot keep up. Once the view is still, it averages 64 frames for smooth edges, soft shadows and lens blur, and then stops.
 
-<div align="center">
+| Folder | What is in it |
+| --- | --- |
+| `src/scene` | The renderer: furniture, room shell, materials, light, camera |
+| `src/components` | The interface |
+| `src/store` | The design, its undo history and local storage |
+| `src/data` | Furniture, materials and styles |
+| `src/ai` | Requests: the model, the fixed rules, and what they may change |
 
-**Built by [Shayan Abrar](https://github.com/SHAYAN-ABRAR)**
+The look is set in two places: [`src/theme.ts`](src/theme.ts) for light, camera and grading, and [`src/globals.css`](src/globals.css) for colours, type and spacing.
 
-⭐ If you like RoomCraft, consider starring the repo!
+Built with React, TypeScript, Vite, Three.js, React Three Fiber, Zustand and Tailwind CSS.
 
-</div>
+## License
+
+MIT. Built by [Shayan Abrar](https://github.com/SHAYAN-ABRAR).

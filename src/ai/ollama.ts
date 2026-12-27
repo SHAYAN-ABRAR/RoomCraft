@@ -268,37 +268,38 @@ export function localParse(text: string, unit: Unit): AIResult {
 
   const reply = actions.length
     ? describeActions(actions)
-    : "I can add or generate furniture, move and resize pieces, restyle the room, change materials, and switch views. Try: \"Generate a walnut wardrobe 2m wide\" or \"Make the room Scandinavian\"."
+    : 'I did not understand that. Name a piece and what to do with it, for example "add a walnut wardrobe 2 m wide" or "move the sofa to the left".'
 
   return { reply, actions, fromModel: false }
 }
 
 function describeActions(actions: AIAction[]): string {
-  const compStr = (p?: FurnitureParams) => {
-    if (!p) return ''
-    const bits: string[] = []
-    if (typeof p.doors === 'number') bits.push(`${p.doors}-door`)
-    if (typeof p.drawers === 'number') bits.push(`${p.drawers}-drawer`)
-    if (typeof p.shelves === 'number') bits.push(`${p.shelves}-shelf`)
-    if (typeof p.seats === 'number') bits.push(`${p.seats}-seat`)
-    return bits.length ? bits.join(' ') + ' ' : ''
-  }
-  const parts = actions.map((a) => {
-    switch (a.type) {
-      case 'add': return `added ${a.count && a.count > 1 ? a.count + '× ' : 'a '}${compStr(a.params)}${a.material ? a.material + ' ' : ''}${labelFor(a.item)}`
-      case 'remove': return `removed the ${a.target === 'selected' ? 'selected item' : labelFor(a.target)}`
-      case 'move': return `moved the ${a.target} to the ${a.to}`
-      case 'resize': return `resized the ${a.target}`
-      case 'configure': return `updated the ${a.target === 'selected' ? 'selected item' : labelFor(a.target)} → ${compStr(a.params).trim() || 'config'}`
-      case 'material': return `changed ${a.target === 'all' ? 'everything' : a.target} to ${MATERIALS[a.material].label}`
-      case 'style': return `restyled the room → ${a.style}`
-      case 'view': return `switched to ${a.mode} view`
-      case 'clear': return 'cleared the room'
-    }
-  })
-  const s = parts.join(', ')
-  return `Done — ${s}.`.replace('Done — Done', 'Done')
+  const parts = (p: FurnitureParams = {}) =>
+    (['doors', 'drawers', 'shelves', 'seats'] as const).flatMap((k) => (typeof p[k] === 'number' ? [`${p[k]} ${p[k] === 1 ? SINGULAR[k] : k}`] : [])).join(', ')
+  const the = (target: string) => (target === 'selected' ? 'the selected piece' : target === 'all' ? 'everything' : `the ${labelFor(target)}`)
+  return actions
+    .map((a) => {
+      switch (a.type) {
+        case 'add': {
+          const what = `${a.material ? MATERIALS[a.material].label.toLowerCase() + ' ' : ''}${labelFor(a.item)}`
+          const made = parts(a.params)
+          return `Added ${a.count && a.count > 1 ? `${a.count} × ${what}` : `one ${what}`}${made ? ` with ${made}` : ''}.`
+        }
+        case 'remove': return `Removed ${the(a.target)}.`
+        case 'move': return `Moved ${the(a.target)} to the ${a.to}.`
+        case 'resize': return `Resized ${the(a.target)}.`
+        case 'configure': return `Gave ${the(a.target)} ${parts(a.params) || 'new parts'}.`
+        case 'material': return `Changed ${the(a.target)} to ${MATERIALS[a.material].label.toLowerCase()}.`
+        case 'style': return `Restyled the room as ${STYLE_PRESETS.find((s) => s.id === a.style)?.label}.`
+        case 'view': return `Switched to the ${VIEW_NAMES[a.mode]}.`
+        case 'clear': return 'Removed all the furniture.'
+      }
+    })
+    .join(' ')
 }
+
+const SINGULAR = { doors: 'door', drawers: 'drawer', shelves: 'shelf', seats: 'seat' }
+const VIEW_NAMES = { orbit: '3D view', top: 'top view', plan2d: 'floor plan', firstPerson: 'walkthrough' }
 
 function labelFor(kind: string): string {
   return CATALOG.find((c) => c.kind === kind)?.label.toLowerCase() ?? kind
@@ -306,7 +307,7 @@ function labelFor(kind: string): string {
 
 /* ----------------------------------------------------- Ollama model path */
 function systemPrompt(context: string): string {
-  return `You are the design assistant for an AI interior planner. Translate the user's request into structured edits.
+  return `You are the assistant in a room planner. Translate the user's request into structured edits.
 
 Reply with STRICT JSON only, shape:
 {"reply": string, "actions": Action[]}
@@ -325,7 +326,7 @@ Action types:
 KIND ∈ [${KINDS.join(', ')}]
 MATERIAL ∈ [${ALL_MATERIALS.join(', ')}]
 STYLE ∈ [${STYLE_IDS.join(', ')}]
-All dimensions in METERS (convert inches/feet/cm). "count" is HOW MANY items to add — it is NOT the number of doors/drawers; "a 4 door wardrobe" means count:1 with params.doors:4. "length"/"wide" → width, "deep" → depth, "tall" → height. "reply" is one friendly sentence. If the user just chats, return an empty actions array.
+All dimensions in METERS (convert inches/feet/cm). "count" is HOW MANY items to add — it is NOT the number of doors/drawers; "a 4 door wardrobe" means count:1 with params.doors:4. "length"/"wide" → width, "deep" → depth, "tall" → height. "reply" is one short, plain sentence that says what changed. If the user just chats, return an empty actions array.
 
 ${context}`
 }
@@ -362,19 +363,42 @@ export async function chatWithAI(
           }),
         })
     if (!res.ok) throw new Error(`Ollama ${res.status}`)
-    const data = await res.json()
-    const parsed = JSON.parse(data.message?.content ?? '{}')
-    const actions: AIAction[] = Array.isArray(parsed.actions) ? parsed.actions.filter(validAction) : []
-    const reply = typeof parsed.reply === 'string' && parsed.reply ? parsed.reply : describeActions(actions)
-    return { reply, actions, fromModel: true }
+    return readReply((await res.json()).message?.content ?? '{}')
   } catch {
     // Offline / model unavailable → deterministic local understanding.
     return localParse(userText, unit)
   }
 }
 
+export function readReply(content: string): AIResult {
+  const parsed = JSON.parse(content)
+  const actions: AIAction[] = Array.isArray(parsed.actions) ? parsed.actions.filter(validAction) : []
+  const reply = typeof parsed.reply === 'string' && parsed.reply ? parsed.reply : describeActions(actions)
+  return { reply, actions, fromModel: true }
+}
+
+const VIEWS = Object.keys(VIEW_NAMES)
+const PLACES = ['left', 'right', 'back', 'front', 'center']
+const isOne = (list: readonly string[], v: unknown) => typeof v === 'string' && list.includes(v)
+
+/** The model can answer with anything. Only actions the planner really knows get through. */
 function validAction(a: unknown): a is AIAction {
   if (!a || typeof a !== 'object') return false
-  const t = (a as { type?: string }).type
-  return ['add', 'remove', 'move', 'resize', 'configure', 'material', 'style', 'view', 'clear'].includes(t ?? '')
+  const x = a as Record<string, unknown>
+  const amount = (v: unknown) => v == null || (typeof v === 'number' && Number.isFinite(v) && v > 0)
+  if (![x.width, x.height, x.depth, x.count].every(amount)) return false
+  if (x.params != null && (typeof x.params !== 'object' || !Object.values(x.params).every((v) => typeof v === 'boolean' || Number.isFinite(v)))) return false
+  const target = (...also: string[]) => isOne([...KINDS, 'selected', ...also], x.target)
+  switch (x.type) {
+    case 'add': return isOne(KINDS, x.item) && (x.material == null || isOne(ALL_MATERIALS, x.material))
+    case 'remove': return target('all')
+    case 'move': return target() && isOne(PLACES, x.to)
+    case 'resize': return target()
+    case 'configure': return target() && !!x.params
+    case 'material': return target('all') && isOne(ALL_MATERIALS, x.material)
+    case 'style': return isOne(STYLE_IDS, x.style)
+    case 'view': return isOne(VIEWS, x.mode)
+    case 'clear': return true
+    default: return false
+  }
 }

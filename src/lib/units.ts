@@ -29,7 +29,8 @@ export const fromMeters = (meters: number, unit: Unit): number => meters / TO_M[
  * Returns null if nothing parseable was found.
  */
 export function parseDimension(raw: string, defaultUnit: Unit): number | null {
-  const s = raw.trim().toLowerCase()
+  // Half the world writes 2,4 m.
+  const s = raw.trim().toLowerCase().replace(/(\d),(\d)/, '$1.$2')
   if (!s) return null
 
   // Feet & inches:  10'6"  |  10' 6"  |  10ft6in  |  10 ft 6 in
@@ -82,6 +83,22 @@ export function formatLength(
     precision ?? (unit === 'm' ? 2 : unit === 'cm' ? 1 : unit === 'in' ? 1 : 0)
   const str = value.toFixed(p)
   return withUnit ? `${str} ${UNIT_LABELS[unit]}` : str
+}
+
+/** Width × depth, the order people say it in. */
+export const footprint = (w: number, d: number, unit: Unit) => `${formatLength(w, unit, { withUnit: false })} × ${formatLength(d, unit)}`
+
+/** Marks for a tape that is `max` metres long: at most eight numerals, with finer ticks between. */
+export function tapeMarks(max: number, unit: Unit): { at: number; major?: string }[] {
+  const end = fromMeters(max, unit)
+  const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].find((s) => end / s <= 8) ?? 5000
+  const parts = String(step).includes('2') ? 4 : 5
+  const marks: { at: number; major?: string }[] = []
+  for (let i = 1; (i * step) / parts < end; i++) {
+    const n = (i * step) / parts
+    marks.push({ at: toMeters(n, unit), major: i % parts ? undefined : String(+n.toFixed(1)) })
+  }
+  return marks
 }
 
 /** Format an area (m²) for display. */

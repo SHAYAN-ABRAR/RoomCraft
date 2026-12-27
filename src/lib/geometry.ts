@@ -1,4 +1,4 @@
-import type { FurnitureItem, Room, SpaceAnalysis, Vec2 } from './types'
+import type { FurnitureItem, Opening, Room, SpaceAnalysis, Vec2 } from './types'
 import { clamp, round } from './utils'
 
 /* ----------------------------------------------------------------------------
@@ -18,7 +18,8 @@ export const itemObb = (item: FurnitureItem): Obb => ({
   cz: item.position.z,
   hw: item.size.w / 2,
   hd: item.size.d / 2,
-  angle: item.rotation,
+  // three.js yaw turns +x towards -z, the opposite of a maths rotation in the x/z plane.
+  angle: -item.rotation,
 })
 
 /** World-space corners of a furniture footprint (clockwise). */
@@ -83,8 +84,8 @@ export const itemsCollide = (a: FurnitureItem, b: FurnitureItem) =>
 export function pointInItem(p: Vec2, item: FurnitureItem): boolean {
   const dx = p.x - item.position.x
   const dz = p.z - item.position.z
-  const c = Math.cos(-item.rotation)
-  const s = Math.sin(-item.rotation)
+  const c = Math.cos(item.rotation)
+  const s = Math.sin(item.rotation)
   const lx = dx * c - dz * s
   const lz = dx * s + dz * c
   return Math.abs(lx) <= item.size.w / 2 && Math.abs(lz) <= item.size.d / 2
@@ -108,6 +109,32 @@ export function clampToRoom(item: FurnitureItem, room: Room): Vec2 {
     x: clamp(item.position.x, halfX, room.width - halfX),
     z: clamp(item.position.z, halfZ, room.length - halfZ),
   }
+}
+
+/** How close (m) a piece has to come before a wall pulls it in. */
+const WALL_REACH = 0.12
+
+/** Stand an item flush against any wall it is nearly touching. */
+export function pullToWalls(item: FurnitureItem, room: Room): Vec2 {
+  const b = footprintAabb(item)
+  const pull = (lo: number, hi: number) => (Math.abs(lo) <= Math.abs(hi) ? (Math.abs(lo) < WALL_REACH ? -lo : 0) : Math.abs(hi) < WALL_REACH ? hi : 0)
+  return { x: item.position.x + pull(b.minX, room.width - b.maxX), z: item.position.z + pull(b.minZ, room.length - b.maxZ) }
+}
+
+/** Keep a door or window on its wall and under the ceiling, whatever the room is resized to. */
+export function fitOpening(o: Opening, room: Room): Opening {
+  const wall = o.wall === 'north' || o.wall === 'south' ? room.width : room.length
+  const width = clamp(o.width, 0.4, Math.max(0.4, wall - 0.1))
+  const height = clamp(o.height, 0.3, room.height - 0.05)
+  const sill = o.type === 'door' ? 0 : clamp(o.sill, 0, room.height - 0.05 - height)
+  const offset = clamp(o.offset, width / 2 + 0.05, wall - width / 2 - 0.05)
+  return { ...o, width, height, sill, offset }
+}
+
+/** Room size from a box traced on a picture, given the real length of one of its sides. */
+export function scaleTrace(box: { w: number; h: number }, side: 'width' | 'length', metres: number) {
+  const k = metres / (side === 'width' ? box.w : box.h)
+  return { width: box.w * k, length: box.h * k }
 }
 
 /* ----------------------------------------------------------------------------
@@ -139,19 +166,19 @@ export function analyzeSpace(room: Room, items: FurnitureItem[]): SpaceAnalysis 
   const occupied: Uint8Array = new Uint8Array(cols * rows)
   let occupiedCells = 0
 
-  for (let r = 0; r < rows; r++) {
-    const z = (r + 0.5) * cell
-    for (let c = 0; c < cols; c++) {
-      const x = (c + 0.5) * cell
-      const p = { x, z }
-      for (const item of placeable) {
-        if (pointInItem(p, item)) {
-          occupied[r * cols + c] = 1
+  // Only the cells under an item's bounds can be covered by it. This runs on every move of a drag.
+  for (const item of placeable) {
+    const b = footprintAabb(item)
+    const r1 = Math.min(rows - 1, Math.floor(b.maxZ / cell))
+    const c1 = Math.min(cols - 1, Math.floor(b.maxX / cell))
+    for (let r = Math.max(0, Math.floor(b.minZ / cell)); r <= r1; r++)
+      for (let c = Math.max(0, Math.floor(b.minX / cell)); c <= c1; c++) {
+        const idx = r * cols + c
+        if (!occupied[idx] && pointInItem({ x: (c + 0.5) * cell, z: (r + 0.5) * cell }, item)) {
+          occupied[idx] = 1
           occupiedCells++
-          break
         }
       }
-    }
   }
 
   const occupiedArea = occupiedCells * cellArea
@@ -198,16 +225,6 @@ export function analyzeSpace(room: Room, items: FurnitureItem[]): SpaceAnalysis 
     .filter((i) => STORAGE_KINDS.has(i.kind))
     .reduce((sum, i) => sum + i.size.w * i.size.h * i.size.d * 0.65, 0)
 
-  // Heuristic 0–100 scores.
-  const accessibility = clamp(Math.round((walkway / 1.0) * 100), 0, 100)
-  const storage = clamp(
-    Math.round((storageVolume / Math.max(0.001, floorArea * 0.35)) * 100),
-    0,
-    100,
-  )
-  // Comfort peaks around 55–65% free floor.
-  const comfort = clamp(Math.round(100 - Math.abs(freePct - 60) * 1.7), 0, 100)
-
   return {
     floorArea: round(floorArea, 3),
     occupiedArea: round(occupiedArea, 3),
@@ -218,6 +235,5 @@ export function analyzeSpace(room: Room, items: FurnitureItem[]): SpaceAnalysis 
     itemCount: items.length,
     storageVolume: round(storageVolume, 3),
     collisions: [...collisions],
-    scores: { comfort, storage, accessibility },
   }
 }

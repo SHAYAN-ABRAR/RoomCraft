@@ -1,77 +1,65 @@
 import { useEffect } from 'react'
+import type { ViewMode } from '@/lib/types'
+import { isTyping } from '@/lib/utils'
+import { useStage } from '@/scene/stage'
 import { useDesignStore } from '@/store/useDesignStore'
 
-const STEP = 0.05 // 5 cm nudge
-const ROT = Math.PI / 12 // 15°
+const STEP = 0.05 // m
+const TURN = Math.PI / 12
+const VIEWS: Record<string, ViewMode> = { 1: 'orbit', 2: 'top', 3: 'plan2d', 4: 'firstPerson' }
+const NUDGE: Record<string, [number, number]> = { ArrowUp: [0, -STEP], ArrowDown: [0, STEP], ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0] }
 
-/** Global CAD-style keyboard shortcuts for the editor. */
+/** Editor shortcuts. Single keys stay out of the way of typing, dialogs and sliders. */
 export function useKeyboard() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
-
+      if (isTyping(e)) return
       const s = useDesignStore.getState()
-      if (s.viewOnly) return
-      const id = s.selectedId
+      if (s.phase !== 'editor') return
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
+      // The first Escape closes an open menu, and nothing else.
+      if (key === 'Escape' && document.querySelector(':popover-open')) return
       const mod = e.ctrlKey || e.metaKey
-
-      if (mod && e.key.toLowerCase() === 'z') {
+      const walking = s.view === 'firstPerson'
+      const run = (f: () => unknown) => {
         e.preventDefault()
-        e.shiftKey ? s.redo() : s.undo()
-        return
-      }
-      if (mod && e.key.toLowerCase() === 'y') {
-        e.preventDefault()
-        s.redo()
-        return
-      }
-      if (mod && e.key.toLowerCase() === 'd' && id) {
-        e.preventDefault()
-        s.duplicateFurniture(id)
-        return
+        f()
       }
 
-      if (!id) {
-        if (e.key === 'Escape') s.select(null)
+      // Looking around works on shared designs too.
+      if (!mod && !e.altKey) {
+        if (VIEWS[key]) return s.setView(VIEWS[key])
+        if (key === 'f') return useStage.getState().view?.engine.reframe()
+        if (key === 'd' && !walking) return s.toggleDimensions()
+        if (key === 'Escape' && walking) return s.setView('orbit')
+      }
+      if (s.viewOnly) return
+
+      if (mod) {
+        if (key === 'z') run(e.shiftKey ? s.redo : s.undo)
+        else if (key === 'y') run(s.redo)
+        else if (key === 'd' && s.selectedId) run(() => s.duplicateFurniture(s.selectedId!))
         return
       }
+      if (e.altKey) return
+      if (key === '/') return run(() => document.getElementById('command')?.focus())
+      if (key === 'g') return s.toggleGridSnap()
+      // In a walkthrough W, A, S, D and the arrows move the person, not the furniture.
+      if (key === 'w' && !walking) return s.toggleWallSnap()
 
-      switch (e.key) {
-        case 'Delete':
-        case 'Backspace':
-          e.preventDefault()
-          s.removeFurniture(id)
-          break
-        case 'Escape':
-          s.select(null)
-          break
-        case 'r':
-          s.rotateFurniture(id, ROT)
-          break
-        case 'R':
-          s.rotateFurniture(id, -ROT)
-          break
-        case 'l':
-          s.toggleLock(id)
-          break
-        case 'ArrowUp':
-          e.preventDefault()
-          s.nudgeFurniture(id, 0, -STEP)
-          break
-        case 'ArrowDown':
-          e.preventDefault()
-          s.nudgeFurniture(id, 0, STEP)
-          break
-        case 'ArrowLeft':
-          e.preventDefault()
-          s.nudgeFurniture(id, -STEP, 0)
-          break
-        case 'ArrowRight':
-          e.preventDefault()
-          s.nudgeFurniture(id, STEP, 0)
-          break
-      }
+      const id = s.selectedId
+      if (!id) return
+      if (key === 'Escape') return s.select(null)
+      if (key === 'Delete' || key === 'Backspace') return run(() => (s.furniture.some((f) => f.id === id) ? s.removeFurniture(id) : s.removeOpening(id)))
+      if (key === 'r') return s.rotateFurniture(id, e.shiftKey ? -TURN : TURN)
+      if (key === 'l') return s.toggleLock(id)
+      const by = NUDGE[key]
+      // Sliders and radio buttons use the arrow keys themselves.
+      if (by && !walking && !(e.target as HTMLElement).closest('input'))
+        run(() => {
+          if (!e.repeat) s.beginInteraction()
+          s.nudgeFurniture(id, ...by)
+        })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

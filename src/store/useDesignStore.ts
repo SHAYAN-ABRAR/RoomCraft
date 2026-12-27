@@ -1,10 +1,9 @@
 import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
+import { persist, type PersistStorage } from 'zustand/middleware'
 import type {
   DesignStyle,
   FurnitureItem,
   FurnitureKind,
-  MaterialKind,
   Opening,
   OpeningType,
   RenderStyle,
@@ -13,15 +12,13 @@ import type {
   Unit,
   Vec2,
   ViewMode,
+  WallSide,
 } from '@/lib/types'
-import {
-  analyzeSpace,
-  clampToRoom,
-  itemsCollide,
-} from '@/lib/geometry'
+import { analyzeSpace, clampToRoom, fitOpening, pullToWalls } from '@/lib/geometry'
+import { place, sampleLayout, wallLength } from '@/lib/layout'
 import { createFurniture } from '@/data/catalog'
 import { STYLE_BY_ID, styleMaterialFor } from '@/data/styles'
-import { clamp, round, uid } from '@/lib/utils'
+import { uid } from '@/lib/utils'
 
 type Phase = 'onboarding' | 'editor'
 
@@ -35,8 +32,13 @@ interface DesignState {
   phase: Phase
   room: Room | null
   furniture: FurnitureItem[]
+  /** A piece of furniture, a door or a window. */
   selectedId: string | null
   hoveredId: string | null
+
+  /** The room on the setup screen. Kept apart, so looking at it never touches the current design. */
+  draft: Room
+  furnished: boolean
 
   view: ViewMode
   renderStyle: RenderStyle
@@ -47,6 +49,8 @@ interface DesignState {
   showDimensions: boolean
   /** Read-only viewer (opened via a share link). */
   viewOnly: boolean
+  /** The browser refused to store the design. */
+  saveFailed: boolean
 
   analysis: SpaceAnalysis
 
@@ -54,28 +58,26 @@ interface DesignState {
   future: Snapshot[]
 
   // ── lifecycle
-  createRoom: (room: Room) => void
-  updateRoom: (patch: Partial<Room>) => void
-  patchRoom: (patch: Partial<Room>) => void
+  setDraft: (patch: Partial<Room>) => void
+  setFurnished: (on: boolean) => void
+  createRoom: (room: Room, furniture?: FurnitureItem[]) => void
+  /** `from`: where everything stood when a resize began, so a wall pulled in too far and out again puts it all back. */
+  patchRoom: (patch: Partial<Room>, from?: Snapshot) => void
   loadDesign: (room: Room, furniture: FurnitureItem[], opts?: { viewOnly?: boolean }) => void
-  setViewOnly: (viewOnly: boolean) => void
-  resetAll: () => void
+  setPhase: (phase: Phase) => void
   clearFurniture: () => void
 
   // ── openings (doors & windows)
   addOpening: (type: OpeningType) => void
-  updateOpening: (id: string, patch: Partial<Opening>) => void
+  patchOpening: (id: string, patch: Partial<Opening>) => void
   removeOpening: (id: string) => void
 
   // ── furniture
-  addFurniture: (kind: FurnitureKind, position?: Vec2) => string
-  addItem: (item: FurnitureItem) => string
-  updateFurniture: (id: string, patch: Partial<FurnitureItem>) => void
+  addFurniture: (kind: FurnitureKind, overrides?: Partial<FurnitureItem>) => string
   patchFurniture: (id: string, patch: Partial<FurnitureItem>) => void
   moveFurniture: (id: string, position: Vec2) => void
   rotateFurniture: (id: string, deltaRad: number) => void
   nudgeFurniture: (id: string, dx: number, dz: number) => void
-  setMaterial: (id: string, material: MaterialKind) => void
   removeFurniture: (id: string) => void
   duplicateFurniture: (id: string) => string | null
   toggleLock: (id: string) => void
@@ -94,12 +96,10 @@ interface DesignState {
   applyStyle: (style: DesignStyle) => void
 
   // ── history
+  /** Mark the design as it is now as an undo step. Call before a run of patches. */
   beginInteraction: () => void
   undo: () => void
   redo: () => void
-
-  // ── internal
-  _recompute: () => void
 }
 
 const EMPTY_ANALYSIS: SpaceAnalysis = {
@@ -112,54 +112,127 @@ const EMPTY_ANALYSIS: SpaceAnalysis = {
   itemCount: 0,
   storageVolume: 0,
   collisions: [],
-  scores: { comfort: 0, storage: 0, accessibility: 0 },
 }
 
 const GRID = 0.05 // 5cm snapping grid
 const snap = (v: number) => Math.round(v / GRID) * GRID
 
-/** Find a non-colliding spot for a new item; falls back to room center. */
-function placeItem(room: Room, items: FurnitureItem[], item: FurnitureItem): Vec2 {
-  const tryPos = (x: number, z: number): Vec2 | null => {
-    const candidate = { ...item, position: { x, z } }
-    candidate.position = clampToRoom(candidate, room)
-    const hit = items.some((o) => o.kind !== 'rug' && itemsCollide(candidate, o))
-    return hit ? null : candidate.position
-  }
+/** Room (m) the setup screen opens with. */
+export const defaultRoom = (): Room => ({
+  name: 'My room',
+  width: 4.6,
+  length: 5.2,
+  height: 2.7,
+  wallThickness: 0.12,
+  shape: 'rectangle',
+  openings: [
+    { id: uid('o'), type: 'door', wall: 'east', offset: 4.3, width: 0.9, height: 2.1, sill: 0 },
+    { id: uid('o'), type: 'window', wall: 'north', offset: 2.95, width: 1.8, height: 1.4, sill: 0.8 },
+  ],
+  floorMaterial: 'oak',
+  wallColor: '#e9e7e2',
+})
 
-  const center = tryPos(room.width / 2, room.length / 2)
-  if (center) return center
-
-  const margin = Math.max(item.size.w, item.size.d) / 2 + 0.1
-  const step = 0.4
-  for (let z = margin; z <= room.length - margin; z += step) {
-    for (let x = margin; x <= room.width - margin; x += step) {
-      const p = tryPos(x, z)
-      if (p) return p
+/** First stretch of wall with nothing on it yet, so a second window never hides behind the first. */
+function freeSlot(room: Room, o: Opening): Opening {
+  const walls: WallSide[] = o.type === 'door' ? ['south', 'east', 'west', 'north'] : ['north', 'east', 'west', 'south']
+  for (const wall of walls) {
+    const taken = room.openings.filter((q) => q.wall === wall)
+    for (const t of [0.5, 0.25, 0.75, 0.12, 0.88]) {
+      const c = fitOpening({ ...o, wall, offset: wallLength(room, wall) * t }, room)
+      if (taken.every((q) => Math.abs(q.offset - c.offset) > (q.width + c.width) / 2 + 0.1)) return c
     }
   }
-  return clampToRoom({ ...item, position: { x: room.width / 2, z: room.length / 2 } }, room)
+  return fitOpening(o, room)
 }
+
+const fit = (room: Room): Room => ({ ...room, openings: room.openings.map((o) => fitOpening(o, room)) })
+
+type Saved = Pick<DesignState, 'phase' | 'room' | 'furniture' | 'unit' | 'designStyle' | 'gridSnap' | 'snapToWalls' | 'showDimensions'>
+
+/* A drag changes the design on every frame: the first change is written at once, those right after it
+   together. Leaving the page writes whatever is left. */
+let waiting: { name: string; value: unknown } | null = null
+let timer = 0
+function flush() {
+  if (!waiting) return
+  const { name, value } = waiting
+  waiting = null
+  let failed = false
+  try {
+    localStorage.setItem(name, JSON.stringify(value))
+  } catch {
+    failed = true
+  }
+  if (useDesignStore.getState().saveFailed !== failed) useDesignStore.setState({ saveFailed: failed })
+}
+function tick() {
+  timer = waiting ? window.setTimeout(tick, 300) : 0
+  flush()
+}
+addEventListener('pagehide', flush)
+document.addEventListener('visibilitychange', () => document.hidden && flush())
+
+const storage: PersistStorage<Saved> = {
+  getItem: (name) => {
+    try {
+      return JSON.parse(localStorage.getItem(name) ?? 'null')
+    } catch {
+      return null // Unreadable or blocked: start fresh rather than fail to open.
+    }
+  },
+  setItem: (name, value) => {
+    waiting = { name, value }
+    if (!timer) tick()
+  },
+  removeItem: (name) => localStorage.removeItem(name),
+}
+
+/** True while several changes are being recorded as one undo step. */
+let grouped = false
 
 export const useDesignStore = create<DesignState>()(
   persist(
     (set, get) => {
       const snapshot = (): Snapshot => {
-        const s = get()
-        return {
-          room: s.room ? { ...s.room, openings: [...s.room.openings] } : null,
-          furniture: s.furniture.map((f) => ({ ...f, position: { ...f.position }, size: { ...f.size } })),
-          selectedId: s.selectedId,
-        }
+        const { room, furniture, selectedId } = get()
+        return { room, furniture, selectedId }
       }
 
-      const pushHistory = () =>
-        set((s) => ({ past: [...s.past.slice(-49), snapshot()], future: [] }))
+      const pushHistory = () => {
+        if (!grouped) set((s) => ({ past: [...s.past.slice(-49), snapshot()], future: [] }))
+      }
 
       const recompute = () =>
         set((s) => ({
           analysis: s.room ? analyzeSpace(s.room, s.furniture) : EMPTY_ANALYSIS,
         }))
+
+      /** Change one item, keeping it inside the room. */
+      const change = (id: string, f: (item: FurnitureItem, room: Room) => FurnitureItem) => {
+        const { room } = get()
+        if (!room) return
+        set((s) => ({
+          furniture: s.furniture.map((i) => {
+            if (i.id !== id) return i
+            const next = f(i, room)
+            return { ...next, position: clampToRoom(next, room) }
+          }),
+        }))
+        recompute()
+      }
+
+      const goTo = (from: 'past' | 'future') => {
+        const s = get()
+        const step = from === 'past' ? s.past.at(-1) : s.future[0]
+        if (!step) return
+        set(
+          from === 'past'
+            ? { past: s.past.slice(0, -1), future: [snapshot(), ...s.future].slice(0, 50), ...step }
+            : { future: s.future.slice(1), past: [...s.past, snapshot()].slice(-50), ...step },
+        )
+        recompute()
+      }
 
       return {
         phase: 'onboarding',
@@ -167,6 +240,8 @@ export const useDesignStore = create<DesignState>()(
         furniture: [],
         selectedId: null,
         hoveredId: null,
+        draft: defaultRoom(),
+        furnished: true,
         view: 'orbit',
         renderStyle: 'realistic',
         unit: 'ft',
@@ -175,32 +250,47 @@ export const useDesignStore = create<DesignState>()(
         snapToWalls: true,
         showDimensions: true,
         viewOnly: false,
+        saveFailed: false,
         analysis: EMPTY_ANALYSIS,
         past: [],
         future: [],
 
-        createRoom: (room) => {
-          set({ room, furniture: [], selectedId: null, phase: 'editor', past: [], future: [] })
+        setDraft: (patch) =>
+          set((s) => {
+            const draft = { ...s.draft, ...patch }
+            // The door and window keep their share of the wall, so the view and the light hold still as the room grows.
+            const standard = defaultRoom()
+            const openings = s.draft.openings.map((o, i) => {
+              const q = standard.openings[i]
+              return { ...q, id: o.id, offset: (q.offset / wallLength(standard, q.wall)) * wallLength(draft, q.wall) }
+            })
+            return { draft: fit({ ...draft, openings }) }
+          }),
+        setFurnished: (furnished) => set({ furnished }),
+
+        createRoom: (room, furniture = []) => {
+          set({
+            room: fit(room),
+            furniture,
+            selectedId: null,
+            hoveredId: null,
+            designStyle: null,
+            view: 'orbit',
+            renderStyle: 'realistic',
+            phase: 'editor',
+            draft: defaultRoom(),
+            past: [],
+            future: [],
+          })
           recompute()
         },
 
-        updateRoom: (patch) => {
+        patchRoom: (patch, from) => {
           if (!get().room) return
-          pushHistory()
-          set((s) => ({ room: { ...s.room!, ...patch } }))
-          // Keep furniture inside the (possibly resized) room.
-          set((s) => ({
-            furniture: s.furniture.map((f) => ({ ...f, position: clampToRoom(f, s.room!) })),
-          }))
-          recompute()
-        },
-
-        patchRoom: (patch) => {
-          if (!get().room) return
-          set((s) => ({ room: { ...s.room!, ...patch } }))
-          set((s) => ({
-            furniture: s.furniture.map((f) => ({ ...f, position: clampToRoom(f, s.room!) })),
-          }))
+          set((s) => {
+            const room = fit({ ...s.room!, openings: (from ?? s).room!.openings, ...patch })
+            return { room, furniture: (from ?? s).furniture.map((f) => ({ ...f, position: clampToRoom(f, room) })) }
+          })
           recompute()
         },
 
@@ -208,34 +298,38 @@ export const useDesignStore = create<DesignState>()(
           const room = get().room
           if (!room) return
           pushHistory()
-          const opening: Opening =
+          const opening = freeSlot(
+            room,
             type === 'door'
-              ? { id: uid('o'), type: 'door', wall: 'south', offset: room.width / 2, width: 0.9, height: 2.1, sill: 0 }
-              : { id: uid('o'), type: 'window', wall: 'north', offset: room.width / 2, width: 1.4, height: 1.2, sill: 0.9 }
-          set((s) => ({ room: { ...s.room!, openings: [...s.room!.openings, opening] } }))
+              ? { id: uid('o'), type, wall: 'south', offset: 0, width: 0.9, height: 2.1, sill: 0 }
+              : { id: uid('o'), type, wall: 'north', offset: 0, width: 1.4, height: 1.2, sill: 0.9 },
+          )
+          set({ room: { ...room, openings: [...room.openings, opening] }, selectedId: opening.id })
         },
 
-        updateOpening: (id, patch) => {
+        patchOpening: (id, patch) =>
           set((s) => ({
-            room: s.room
-              ? { ...s.room, openings: s.room.openings.map((o) => (o.id === id ? { ...o, ...patch } : o)) }
-              : s.room,
-          }))
-        },
+            room: s.room && { ...s.room, openings: s.room.openings.map((o) => (o.id === id ? fitOpening({ ...o, ...patch }, s.room!) : o)) },
+          })),
 
         removeOpening: (id) => {
           pushHistory()
           set((s) => ({
-            room: s.room ? { ...s.room, openings: s.room.openings.filter((o) => o.id !== id) } : s.room,
+            room: s.room && { ...s.room, openings: s.room.openings.filter((o) => o.id !== id) },
+            selectedId: s.selectedId === id ? null : s.selectedId,
+            hoveredId: s.hoveredId === id ? null : s.hoveredId,
           }))
         },
 
         loadDesign: (room, furniture, opts) => {
           set({
-            room,
+            room: fit(room),
             furniture,
             selectedId: null,
+            hoveredId: null,
+            designStyle: null,
             phase: 'editor',
+            view: 'orbit',
             viewOnly: !!opts?.viewOnly,
             past: [],
             future: [],
@@ -243,22 +337,7 @@ export const useDesignStore = create<DesignState>()(
           recompute()
         },
 
-        setViewOnly: (viewOnly) => set({ viewOnly }),
-
-        resetAll: () => {
-          set({
-            phase: 'onboarding',
-            room: null,
-            furniture: [],
-            selectedId: null,
-            hoveredId: null,
-            designStyle: null,
-            viewOnly: false,
-            past: [],
-            future: [],
-            analysis: EMPTY_ANALYSIS,
-          })
-        },
+        setPhase: (phase) => set({ phase, selectedId: null, hoveredId: null, view: 'orbit', renderStyle: 'realistic' }),
 
         clearFurniture: () => {
           pushHistory()
@@ -266,151 +345,58 @@ export const useDesignStore = create<DesignState>()(
           recompute()
         },
 
-        addFurniture: (kind, position) => {
-          const room = get().room
+        addFurniture: (kind, overrides = {}) => {
+          const { room, furniture, designStyle } = get()
           if (!room) return ''
           pushHistory()
-          const base = createFurniture(kind)
-          base.position = position
-            ? clampToRoom({ ...base, position }, room)
-            : placeItem(room, get().furniture, base)
           // Match the active style if one is applied.
-          const style = get().designStyle
-          if (style) {
-            const mat = styleMaterialFor(kind, STYLE_BY_ID[style])
-            if (mat) base.material = mat
-          }
-          set((s) => ({ furniture: [...s.furniture, base], selectedId: base.id }))
+          const styled = designStyle ? styleMaterialFor(kind, STYLE_BY_ID[designStyle]) : null
+          const item = place(room, furniture, createFurniture(kind, { ...(styled ? { material: styled } : {}), ...overrides }))
+          set({ furniture: [...furniture, item], selectedId: item.id })
           recompute()
-          return base.id
+          return item.id
         },
 
-        addItem: (item) => {
-          const room = get().room
-          if (!room) return ''
-          pushHistory()
-          const placed = { ...item, position: clampToRoom(item, room) }
-          set((s) => ({ furniture: [...s.furniture, placed], selectedId: placed.id }))
-          recompute()
-          return placed.id
-        },
+        patchFurniture: (id, patch) => change(id, (i) => ({ ...i, ...patch, size: { ...i.size, ...patch.size } })),
 
-        updateFurniture: (id, patch) => {
-          pushHistory()
-          set((s) => ({
-            furniture: s.furniture.map((f) => (f.id === id ? { ...f, ...patch } : f)),
-          }))
-          set((s) => ({
-            furniture: s.furniture.map((f) =>
-              f.id === id && s.room ? { ...f, position: clampToRoom(f, s.room) } : f,
-            ),
-          }))
-          recompute()
-        },
-
-        patchFurniture: (id, patch) => {
-          // Live edit (no history push) — for sliders / continuous controls.
-          set((s) => ({
-            furniture: s.furniture.map((f) =>
-              f.id === id ? { ...f, ...patch, size: { ...f.size, ...patch.size } } : f,
-            ),
-          }))
-          set((s) => ({
-            furniture: s.furniture.map((f) =>
-              f.id === id && s.room ? { ...f, position: clampToRoom(f, s.room) } : f,
-            ),
-          }))
-          recompute()
-        },
-
-        moveFurniture: (id, position) => {
-          const { room, gridSnap } = get()
-          if (!room) return
-          set((s) => ({
-            furniture: s.furniture.map((f) => {
-              if (f.id !== id || f.locked) return f
-              let pos = gridSnap ? { x: snap(position.x), z: snap(position.z) } : position
-              pos = clampToRoom({ ...f, position: pos }, room)
-              return { ...f, position: pos }
-            }),
-          }))
-          recompute()
-        },
+        moveFurniture: (id, position) =>
+          change(id, (i, room) => {
+            if (i.locked) return i
+            const { gridSnap, snapToWalls } = get()
+            const next = { ...i, position: gridSnap ? { x: snap(position.x), z: snap(position.z) } : position }
+            return snapToWalls ? { ...next, position: pullToWalls(next, room) } : next
+          }),
 
         rotateFurniture: (id, deltaRad) => {
           pushHistory()
-          set((s) => ({
-            furniture: s.furniture.map((f) =>
-              f.id === id && !f.locked
-                ? { ...f, rotation: f.rotation + deltaRad, position: clampToRoom({ ...f, rotation: f.rotation + deltaRad }, s.room!) }
-                : f,
-            ),
-          }))
-          recompute()
+          change(id, (i) => (i.locked ? i : { ...i, rotation: i.rotation + deltaRad }))
         },
 
-        nudgeFurniture: (id, dx, dz) => {
-          const { room } = get()
-          if (!room) return
-          pushHistory()
-          set((s) => ({
-            furniture: s.furniture.map((f) => {
-              if (f.id !== id || f.locked) return f
-              const pos = clampToRoom(
-                { ...f, position: { x: f.position.x + dx, z: f.position.z + dz } },
-                room,
-              )
-              return { ...f, position: pos }
-            }),
-          }))
-          recompute()
-        },
-
-        setMaterial: (id, material) => {
-          pushHistory()
-          set((s) => ({
-            furniture: s.furniture.map((f) => (f.id === id ? { ...f, material } : f)),
-          }))
-        },
+        nudgeFurniture: (id, dx, dz) =>
+          change(id, (i) => (i.locked ? i : { ...i, position: { x: i.position.x + dx, z: i.position.z + dz } })),
 
         removeFurniture: (id) => {
           pushHistory()
           set((s) => ({
             furniture: s.furniture.filter((f) => f.id !== id),
             selectedId: s.selectedId === id ? null : s.selectedId,
+            hoveredId: s.hoveredId === id ? null : s.hoveredId,
           }))
           recompute()
         },
 
         duplicateFurniture: (id) => {
-          const { room, furniture } = get()
-          const src = furniture.find((f) => f.id === id)
-          if (!src || !room) return null
-          pushHistory()
-          const copy: FurnitureItem = {
-            ...src,
-            id: uid('f'),
-            position: { ...src.position },
-            size: { ...src.size },
-            params: { ...src.params },
-            locked: false,
-          }
-          copy.position = placeItem(room, furniture, copy)
-          set((s) => ({ furniture: [...s.furniture, copy], selectedId: copy.id }))
-          recompute()
-          return copy.id
+          const src = get().furniture.find((f) => f.id === id)
+          if (!src) return null
+          const { kind, name, size, material, accent, params } = src
+          return get().addFurniture(kind, { name, size, material, accent, params, rotation: src.rotation })
         },
 
-        toggleLock: (id) => {
-          set((s) => ({
-            furniture: s.furniture.map((f) =>
-              f.id === id ? { ...f, locked: !f.locked } : f,
-            ),
-          }))
-        },
+        toggleLock: (id) =>
+          set((s) => ({ furniture: s.furniture.map((f) => (f.id === id ? { ...f, locked: !f.locked } : f)) })),
 
-        select: (id) => set({ selectedId: id }),
-        hover: (id) => set({ hoveredId: id }),
+        select: (id) => get().selectedId !== id && set({ selectedId: id }),
+        hover: (id) => get().hoveredId !== id && set({ hoveredId: id }),
         setView: (view) => set({ view }),
         setRenderStyle: (renderStyle) => set({ renderStyle }),
         setUnit: (unit) => set({ unit }),
@@ -430,96 +416,58 @@ export const useDesignStore = create<DesignState>()(
               return mat ? { ...f, material: mat } : f
             }),
           }))
-          recompute()
         },
 
-        beginInteraction: () => pushHistory(),
-
-        undo: () => {
-          const { past } = get()
-          if (past.length === 0) return
-          const previous = past[past.length - 1]
-          set((s) => ({
-            past: s.past.slice(0, -1),
-            future: [snapshot(), ...s.future].slice(0, 50),
-            room: previous.room,
-            furniture: previous.furniture,
-            selectedId: previous.selectedId,
-          }))
-          recompute()
-        },
-
-        redo: () => {
-          const { future } = get()
-          if (future.length === 0) return
-          const next = future[0]
-          set((s) => ({
-            future: s.future.slice(1),
-            past: [...s.past, snapshot()].slice(-50),
-            room: next.room,
-            furniture: next.furniture,
-            selectedId: next.selectedId,
-          }))
-          recompute()
-        },
-
-        _recompute: recompute,
+        beginInteraction: pushHistory,
+        undo: () => goTo('past'),
+        redo: () => goTo('future'),
       }
     },
     {
       name: 'ai-interior-planner',
-      partialize: (s) => ({
-        phase: s.phase,
-        room: s.room,
-        furniture: s.furniture,
-        unit: s.unit,
-        designStyle: s.designStyle,
-        gridSnap: s.gridSnap,
-        snapToWalls: s.snapToWalls,
-        showDimensions: s.showDimensions,
+      storage,
+      partialize: ({ phase, room, furniture, unit, designStyle, gridSnap, snapToWalls, showDimensions }): Saved => ({
+        phase, room, furniture, unit, designStyle, gridSnap, snapToWalls, showDimensions,
       }),
       onRehydrateStorage: () => (state) => {
-        // Recompute derived analysis after loading a saved design.
-        state?._recompute()
+        // Analysis is derived, so it is not saved.
+        if (state?.room) state.analysis = analyzeSpace(state.room, state.furniture)
       },
     },
   ),
 )
 
-/**
- * When opening a shared view link we must NOT overwrite the viewer's own saved
- * design. Swap to a no-op storage while viewing; restore real storage on edit.
- */
-const noopStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} }
-export const pausePersistence = () =>
-  useDesignStore.persist.setOptions({ storage: createJSONStorage(() => noopStorage) })
-export const resumePersistence = () =>
-  useDesignStore.persist.setOptions({ storage: createJSONStorage(() => localStorage) })
-
-/** Helpers used by panels for selection-derived data. */
-export const useSelectedItem = (): FurnitureItem | null => {
-  const id = useDesignStore((s) => s.selectedId)
-  const furniture = useDesignStore((s) => s.furniture)
-  return furniture.find((f) => f.id === id) ?? null
+/** Record everything `run` does as a single undo step. */
+export function asOneStep<T>(run: () => T): T {
+  useDesignStore.getState().beginInteraction()
+  grouped = true
+  try {
+    return run()
+  } finally {
+    grouped = false
+  }
 }
 
-export const useCanUndo = () => useDesignStore((s) => s.past.length > 0)
-export const useCanRedo = () => useDesignStore((s) => s.future.length > 0)
+/**
+ * Looking at someone else's design must not overwrite the viewer's own.
+ * Storage is switched off meanwhile and back on once they start editing.
+ */
+export const pausePersistence = () => {
+  flush()
+  useDesignStore.persist.setOptions({ storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } })
+}
+export const resumePersistence = () => useDesignStore.persist.setOptions({ storage })
 
-/** Convenience: default room (meters) used by the manual creator. */
-export const makeDefaultRoom = (): Room => ({
-  name: 'My Room',
-  width: round(4.2, 3),
-  length: round(5.0, 3),
-  height: 2.7,
-  wallThickness: 0.12,
-  shape: 'rectangle',
-  openings: [
-    { id: uid('o'), type: 'door', wall: 'south', offset: 0.9, width: 0.9, height: 2.1, sill: 0 },
-    { id: uid('o'), type: 'window', wall: 'north', offset: 2.1, width: 1.4, height: 1.2, sill: 0.9 },
-  ],
-  floorMaterial: 'oak',
-  wallColor: '#e9e7e2',
-})
+/** What the scene shows: the design, or the draft while a room is being set up. */
+let furnishedFor: { draft: Room; items: FurnitureItem[] } | null = null
+const NOTHING: FurnitureItem[] = []
+export function sceneItems(s: DesignState): FurnitureItem[] {
+  if (s.phase === 'editor') return s.furniture
+  if (!s.furnished) return NOTHING
+  if (furnishedFor?.draft !== s.draft) furnishedFor = { draft: s.draft, items: sampleLayout(s.draft) }
+  return furnishedFor.items
+}
+export const sceneRoom = (s: DesignState): Room | null => (s.phase === 'editor' ? s.room : s.draft)
 
-export { clamp }
+export const useSelectedItem = (): FurnitureItem | null => useDesignStore((s) => s.furniture.find((f) => f.id === s.selectedId) ?? null)
+export const useSelectedOpening = (): Opening | null => useDesignStore((s) => s.room?.openings.find((o) => o.id === s.selectedId) ?? null)

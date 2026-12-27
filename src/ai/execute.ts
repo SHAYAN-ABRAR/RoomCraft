@@ -49,22 +49,12 @@ export function executeActions(actions: AIAction[]): number {
         const count = clamp(a.count ?? 1, 1, 8)
         const base = CATALOG_BY_KIND[a.item]?.size
         if (!base) break
-        for (let i = 0; i < count; i++) {
-          const id = s.addFurniture(a.item)
-          if (!id) continue
-          const size = {
-            w: a.width ? clamp(a.width, 0.2, 6) : base.w,
-            h: a.height ? clamp(a.height, 0.2, 4) : base.h,
-            d: a.depth ? clamp(a.depth, 0.2, 4) : base.d,
-          }
-          const patch: Partial<FurnitureItem> = { size }
-          if (a.material) patch.material = a.material
-          if (a.params) {
-            const cur = store().furniture.find((f) => f.id === id)
-            patch.params = { ...(cur?.params ?? {}), ...a.params }
-          }
-          store().patchFurniture(id, patch)
+        const size = {
+          w: a.width ? clamp(a.width, 0.2, 6) : base.w,
+          h: a.height ? clamp(a.height, 0.2, 4) : base.h,
+          d: a.depth ? clamp(a.depth, 0.2, 4) : base.d,
         }
+        for (let i = 0; i < count; i++) store().addFurniture(a.item, { size, ...(a.material ? { material: a.material } : {}), ...(a.params ? { params: a.params } : {}) })
         applied++
         break
       }
