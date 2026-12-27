@@ -4,16 +4,12 @@ A 3D room planner that runs in the browser. Set a room's size, place furniture t
 
 Nothing is uploaded. Your design is stored in your browser, and a share link carries the whole design inside it.
 
+https://github.com/user-attachments/assets/eca90b10-e615-434f-9b14-7c3a613a8309
+
 <p align="center">
-  <a href="https://room-craft-nu.vercel.app/">
-    <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-still.webp" />
-      <source type="image/avif" srcset="docs/media/demo.avif" />
-      <img src="docs/media/demo.webp" width="100%" alt="A sunlit bedroom with the name RoomCraft painted on the wall. The camera backs out to show it as a model. The room is stripped to lines, measured, lit through its window and furnished, tries on three styles, gets a desk from a typed request, and turns into a floor plan." />
-    </picture>
-  </a>
+  GitHub starts every video muted. Press play, then click the speaker for sound.
   <br/>
-  <b><a href="https://room-craft-nu.vercel.app/film.mp4">Watch it with sound</a></b> or <b><a href="https://room-craft-nu.vercel.app/">open the live demo</a></b>
+  <b><a href="https://room-craft-nu.vercel.app/film.mp4">Watch it with the sound already on</a></b> or <b><a href="https://room-craft-nu.vercel.app/">open the live demo</a></b>
   <br/>
   <sub>Rendered by the app itself. The camera moves, transitions, measuring tapes, lettering and sound were added for the film.</sub>
 </p>
